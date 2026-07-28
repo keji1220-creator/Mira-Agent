@@ -1,0 +1,83 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  public-preview:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Structural public-tree audit
+        run: |
+          audit_root="$(mktemp -d "${RUNNER_TEMP}/mira-public-tree.XXXXXX")"
+          git archive --format=tar HEAD | tar -xf - -C "${audit_root}"
+          python3 "${audit_root}/scripts/check_public_tree.py" "${audit_root}"
+
+      - name: Install runtime test environment
+        run: |
+          python3 -m venv agent-runtime/.venv
+          agent-runtime/.venv/bin/pip install -e "./agent-runtime[dev,feishu,web]"
+
+      - name: Build and import a non-editable wheel
+        run: |
+          wheel_dir="${RUNNER_TEMP}/mira-wheel"
+          wheel_venv="${RUNNER_TEMP}/mira-wheel-venv"
+          mkdir -p "${wheel_dir}"
+          agent-runtime/.venv/bin/pip wheel --no-deps --wheel-dir "${wheel_dir}" ./agent-runtime
+          python3 -m venv "${wheel_venv}"
+          "${wheel_venv}/bin/pip" install "${wheel_dir}"/*.whl
+          FG_DATA_ROOT="${RUNNER_TEMP}/mira-data" HERMES_HOME="${RUNNER_TEMP}/mira-data" \
+            "${wheel_venv}/bin/python" -c \
+            'import gateway.run, gateway.platforms.macapp_stdio, connectors.runtime_gate, triggers.engine, observability.storage'
+
+      - name: Selected Python tests
+        working-directory: agent-runtime
+        env:
+          HERMES_TEST_WORKERS: "4"
+        run: |
+          scripts/run_tests.sh \
+            tests/agent/test_run_profiles.py \
+            tests/connectors \
+            tests/gateway/test_macapp_stdio_runtime_tools.py \
+            tests/gateway/test_irc_adapter.py \
+            tests/gateway/test_teams.py \
+            tests/hermes_cli/test_setup_irc.py \
+            tests/hermes_cli/test_spotify_auth.py \
+            tests/tools/test_spotify_client.py \
+            tests/plugins/test_langfuse_plugin.py \
+            tests/mac_app \
+            tests/memory \
+            tests/observability \
+            tests/triggers \
+            plugins
+
+      - name: Swift build
+        run: swift build --package-path mac-app -c release
+
+      - name: Swift executable checks
+        working-directory: mac-app
+        run: |
+          for target in \
+            ConnectorsBaseChecks \
+            MacosPimChecks \
+            ScreenCaptureHealthChecks \
+            MarkdownRenderChecks; do
+            swift run "${target}"
+          done
+
+      - name: Local app payload and signature
+        env:
+          MIRA_PYTHON: ${{ github.workspace }}/agent-runtime/.venv/bin/python
+          MIRA_BUILD_OUT: ${{ runner.temp }}/mira-local-app
+        run: ./mac-app/scripts/build_local_app.sh

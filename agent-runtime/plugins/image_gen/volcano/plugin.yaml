@@ -1,0 +1,7 @@
+name: volcano
+version: 1.0.0
+description: "Volcengine Seedream image generation backend."
+author: Mira
+kind: backend
+requires_env:
+  - SEEDREAM_API_KEY

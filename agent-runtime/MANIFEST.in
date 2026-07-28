@@ -1,0 +1,13 @@
+include LICENSE
+include MIRA_AGENT_LICENSE.txt
+include THIRD_PARTY_NOTICES.md
+recursive-include THIRD_PARTY_LICENSES *.txt
+graft skills
+recursive-include locales *.yaml
+recursive-include observability *.sql *.html
+recursive-include plugins *.yaml *.yml *.sql *.md
+prune skills/productivity/powerpoint
+prune skills/red-teaming/godmode
+global-exclude __pycache__
+global-exclude *.py[cod]
+global-exclude *.pdf

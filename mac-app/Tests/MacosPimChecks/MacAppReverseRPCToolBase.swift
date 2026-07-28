@@ -1,0 +1,1 @@
+../../Sources/FocusGuardian/Connectors/_Base/MacAppReverseRPCToolBase.swift

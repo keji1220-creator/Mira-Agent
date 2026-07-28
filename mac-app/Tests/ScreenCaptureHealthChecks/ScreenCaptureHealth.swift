@@ -1,0 +1,1 @@
+../../Sources/FocusGuardian/ScreenCaptureHealth.swift

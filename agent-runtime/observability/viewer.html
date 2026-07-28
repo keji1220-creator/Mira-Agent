@@ -1,0 +1,1511 @@
+<!doctype html>
+<!--
+  Mira Trace Viewer.
+
+  Single-file, vanilla-JS viewer for the trace platform's HTTP query API
+  (see ARCHITECTURE.md).
+
+  The page renders the JSON endpoints directly
+  (/api/sessions, /api/events, /api/sp_versions, /api/metrics).
+  viewer_server.py serves this file and reverse-proxies /api/* on port 9711.
+  Editor and diff routes are read-only placeholders.
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Mira · Trace Viewer</title>
+  <style>
+    :root {
+      --bg: #f7f4ed;
+      --bg-soft: #ffffff;
+      --bg-sunken: #efe9dc;
+      --fg: #1f1f1f;
+      --fg-muted: #5e5e5e;
+      --fg-faint: #8a8a8a;
+      --border: #d6cfbf;
+      --accent: #4a6fa5;
+      --accent-soft: #d8e2f0;
+      --error-bg: #fde2e2;
+      --error-fg: #8a1f1f;
+      --success: #2f7d4f;
+      --warn: #b65b1f;
+      --row-hover: #f0e8d5;
+      --row-selected: #d8e2f0;
+      --code-bg: #1f1f1f;
+      --code-fg: #f0e8d5;
+      --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #181715;
+        --bg-soft: #21201d;
+        --bg-sunken: #131210;
+        --fg: #ece8df;
+        --fg-muted: #aca697;
+        --fg-faint: #7c7768;
+        --border: #34322d;
+        --accent: #87a9d4;
+        --accent-soft: #2a3a52;
+        --error-bg: #4a1f1f;
+        --error-fg: #f4b8b8;
+        --success: #6fbf8e;
+        --warn: #e89b5f;
+        --row-hover: #2c2a25;
+        --row-selected: #2a3a52;
+        --code-bg: #0d0c0a;
+        --code-fg: #ece8df;
+      }
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--fg);
+      font: 14px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text",
+            "Helvetica Neue", "Segoe UI", Roboto, "PingFang SC",
+            "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .mono { font-family: var(--mono); }
+    header.topbar {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      padding: 10px 20px;
+      border-bottom: 1px solid var(--border);
+      background: var(--bg-soft);
+      position: sticky;
+      top: 0;
+      z-index: 10;
+    }
+    header.topbar h1 {
+      font-size: 14px;
+      font-weight: 600;
+      margin: 0;
+      letter-spacing: 0.02em;
+    }
+    nav.tabs { display: flex; gap: 4px; flex: 1; }
+    nav.tabs a {
+      padding: 4px 10px;
+      border-radius: 4px;
+      color: var(--fg-muted);
+      font-size: 13px;
+    }
+    nav.tabs a.active {
+      background: var(--accent-soft);
+      color: var(--accent);
+      font-weight: 500;
+    }
+    nav.tabs a:hover { text-decoration: none; background: var(--row-hover); }
+    .badge {
+      font-size: 11px;
+      padding: 1px 6px;
+      border-radius: 3px;
+      background: var(--bg-sunken);
+      color: var(--fg-muted);
+      font-family: var(--mono);
+    }
+    main { padding: 16px 20px; max-width: 1600px; margin: 0 auto; }
+    .filters {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+      align-items: center;
+      padding: 10px 0;
+    }
+    .filters label {
+      display: flex;
+      flex-direction: column;
+      font-size: 11px;
+      color: var(--fg-muted);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    .filters input, .filters select {
+      font-size: 13px;
+      padding: 4px 8px;
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      background: var(--bg-soft);
+      color: var(--fg);
+      min-width: 120px;
+      margin-top: 2px;
+    }
+    button {
+      cursor: pointer;
+      font-size: 13px;
+      padding: 5px 10px;
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      background: var(--bg-soft);
+      color: var(--fg);
+    }
+    button:hover { background: var(--row-hover); }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    button.primary { background: var(--accent); color: white; border-color: var(--accent); }
+    button.primary:hover { filter: brightness(1.08); background: var(--accent); }
+
+    table.sessions {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+      margin-top: 12px;
+    }
+    table.sessions th, table.sessions td {
+      text-align: left;
+      padding: 7px 8px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+    table.sessions th {
+      font-weight: 600;
+      color: var(--fg-muted);
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      cursor: pointer;
+      user-select: none;
+      white-space: nowrap;
+    }
+    table.sessions th .arrow { color: var(--accent); font-size: 10px; margin-left: 3px; }
+    table.sessions tr.row { cursor: pointer; }
+    table.sessions tr.row:hover { background: var(--row-hover); }
+    .outcome-success { color: var(--success); font-weight: 500; }
+    .outcome-failed, .outcome-timeout { color: var(--error-fg); font-weight: 500; }
+    .outcome-blocked, .outcome-cancelled { color: var(--warn); font-weight: 500; }
+    .outcome-running { color: var(--fg-faint); }
+
+    .pagination {
+      display: flex;
+      gap: 12px;
+      align-items: center;
+      justify-content: flex-end;
+      padding: 12px 0;
+      color: var(--fg-muted);
+      font-size: 12px;
+    }
+
+    .banner {
+      padding: 10px 14px;
+      border-radius: 4px;
+      margin-bottom: 12px;
+      font-size: 13px;
+    }
+    .banner.error { background: var(--error-bg); color: var(--error-fg); }
+    .banner.info { background: var(--accent-soft); color: var(--accent); }
+
+    .spinner {
+      display: inline-block;
+      width: 12px;
+      height: 12px;
+      border: 2px solid var(--border);
+      border-top-color: var(--accent);
+      border-radius: 50%;
+      animation: spin 0.7s linear infinite;
+      vertical-align: -2px;
+      margin-right: 6px;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* Run detail */
+    .run-meta {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 8px 16px;
+      padding: 10px 0 16px 0;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 12px;
+    }
+    .run-meta dt {
+      font-size: 10px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--fg-faint);
+      margin: 0;
+    }
+    .run-meta dd { margin: 0; font-size: 13px; word-break: break-all; }
+
+    .run-split {
+      display: grid;
+      grid-template-columns: 380px 1fr;
+      gap: 16px;
+      height: calc(100vh - 230px);
+      min-height: 400px;
+    }
+    @media (max-width: 900px) { .run-split { grid-template-columns: 1fr; height: auto; } }
+
+    .events-list {
+      overflow-y: auto;
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      background: var(--bg-soft);
+    }
+    .events-list .event {
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--border);
+      cursor: pointer;
+      font-size: 12px;
+      line-height: 1.35;
+    }
+    .events-list .event:hover { background: var(--row-hover); }
+    .events-list .event.selected { background: var(--row-selected); }
+    .event .e-type {
+      font-family: var(--mono);
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--accent);
+    }
+    .event .e-summary { color: var(--fg-muted); font-size: 11px; margin-top: 2px; }
+    .event .e-ts { color: var(--fg-faint); font-size: 11px; }
+    .event .e-turn {
+      display: inline-block;
+      font-family: var(--mono);
+      background: var(--bg-sunken);
+      padding: 0 4px;
+      border-radius: 2px;
+      font-size: 10px;
+      color: var(--fg-muted);
+      margin-right: 4px;
+    }
+
+    .event-body {
+      overflow-y: auto;
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      background: var(--code-bg);
+      color: var(--code-fg);
+      padding: 12px;
+      font-family: var(--mono);
+      font-size: 12px;
+      white-space: pre;
+      line-height: 1.5;
+    }
+    .event-body.empty {
+      background: var(--bg-soft);
+      color: var(--fg-faint);
+      font-family: inherit;
+      font-size: 13px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      white-space: normal;
+      text-align: center;
+    }
+
+    /* Run detail: collapsible panels for SP / memory / tools / final-response */
+    .run-panels {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      margin: 12px 0 16px 0;
+    }
+    .run-panel {
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      background: var(--bg-soft);
+    }
+    .run-panel > summary {
+      cursor: pointer;
+      padding: 8px 12px;
+      font-size: 13px;
+      font-weight: 600;
+      user-select: none;
+      list-style: revert;
+    }
+    .run-panel > summary:hover { background: var(--row-hover); }
+    .run-panel > summary .panel-meta {
+      font-weight: 400;
+      color: var(--fg-faint);
+      font-size: 11px;
+      margin-left: 6px;
+    }
+    .run-panel .panel-body {
+      padding: 0 12px 12px 12px;
+    }
+    .run-panel pre.panel-pre {
+      max-height: 400px;
+      overflow: auto;
+      font-family: var(--mono);
+      font-size: 12px;
+      line-height: 1.45;
+      background: var(--code-bg);
+      color: var(--code-fg);
+      padding: 10px 12px;
+      margin: 0;
+      border-radius: 3px;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .run-panel .panel-empty {
+      color: var(--fg-faint);
+      font-style: italic;
+      font-size: 12px;
+      padding: 4px 0;
+    }
+    .run-panel .tool-row {
+      border-top: 1px solid var(--border);
+    }
+    .run-panel .tool-row:first-child { border-top: 0; }
+    .run-panel .tool-row > summary {
+      padding: 6px 0 6px 8px;
+      font-family: var(--mono);
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      list-style: revert;
+    }
+    .run-panel .tool-row > summary:hover { background: var(--row-hover); }
+    .run-panel .tool-row-body {
+      padding: 4px 0 8px 16px;
+    }
+    .run-panel .tool-row-body h4 {
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--fg-muted);
+      margin: 8px 0 4px 0;
+    }
+
+    /* Messages / conversation thread */
+    .msg-thread {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      padding-top: 6px;
+    }
+    .msg-row {
+      border-left: 3px solid var(--border);
+      padding: 6px 10px;
+      background: var(--code-bg);
+      border-radius: 0 3px 3px 0;
+    }
+    .msg-row.msg-user        { border-left-color: #6aa6ff; }
+    .msg-row.msg-assistant   { border-left-color: #4ec07a; }
+    .msg-row.msg-tool        { border-left-color: #d0a020; }
+    .msg-row.msg-tool-result { border-left-color: #8e74c0; }
+    .msg-head {
+      display: flex;
+      align-items: baseline;
+      gap: 10px;
+      font-size: 11px;
+      margin-bottom: 4px;
+    }
+    .msg-role {
+      font-family: var(--mono);
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    .msg-row.msg-user .msg-role        { color: #6aa6ff; }
+    .msg-row.msg-assistant .msg-role   { color: #4ec07a; }
+    .msg-row.msg-tool .msg-role        { color: #d0a020; }
+    .msg-row.msg-tool-result .msg-role { color: #8e74c0; }
+    .msg-meta {
+      color: var(--fg-faint);
+      font-size: 11px;
+    }
+    .msg-content {
+      font-family: var(--mono);
+      font-size: 12px;
+      line-height: 1.45;
+      color: var(--code-fg);
+      max-height: 280px;
+      overflow: auto;
+      white-space: pre-wrap;
+      word-break: break-word;
+      margin: 0;
+    }
+    .msg-content.msg-content-collapsed {
+      max-height: 80px;
+    }
+    .msg-expand {
+      background: none;
+      border: none;
+      color: var(--fg-faint);
+      cursor: pointer;
+      padding: 2px 0 0 0;
+      font-size: 11px;
+      text-decoration: underline;
+    }
+    .msg-loading {
+      padding: 12px;
+      color: var(--fg-faint);
+      font-style: italic;
+      font-size: 12px;
+    }
+    .msg-error {
+      padding: 10px;
+      color: #c84;
+      font-size: 12px;
+    }
+    .msg-tool-args, .msg-tool-result-content {
+      margin: 4px 0;
+    }
+    .msg-tool-args h5, .msg-tool-result-content h5 {
+      font-size: 10px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--fg-muted);
+      margin: 6px 0 2px 0;
+      font-weight: 600;
+    }
+
+    /* Metrics */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+      gap: 12px;
+      margin-bottom: 24px;
+    }
+    .kpi {
+      background: var(--bg-soft);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 14px;
+    }
+    .kpi .kpi-label {
+      font-size: 11px;
+      color: var(--fg-muted);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    .kpi .kpi-value {
+      font-size: 26px;
+      font-weight: 600;
+      margin-top: 4px;
+      font-family: var(--mono);
+    }
+    .kpi .kpi-sub {
+      font-size: 11px;
+      color: var(--fg-faint);
+      margin-top: 2px;
+    }
+    .chart {
+      background: var(--bg-soft);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 16px;
+      margin-bottom: 24px;
+    }
+    .chart h2 {
+      margin: 0 0 12px 0;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--fg-muted);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+
+    /* Editor stub */
+    .editor-stub {
+      max-width: 600px;
+      margin: 60px auto;
+      text-align: center;
+      padding: 30px;
+      background: var(--bg-soft);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+    }
+    .editor-stub h2 { margin: 0 0 8px 0; }
+    .editor-stub p { color: var(--fg-muted); }
+    .editor-stub ul {
+      list-style: none;
+      padding: 0;
+      margin: 18px 0 0 0;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      justify-content: center;
+    }
+    .editor-stub ul a {
+      display: block;
+      padding: 6px 12px;
+      background: var(--bg-sunken);
+      border-radius: 4px;
+    }
+
+    .empty {
+      padding: 40px;
+      text-align: center;
+      color: var(--fg-faint);
+    }
+
+    .hint {
+      color: var(--fg-faint);
+      font-size: 11px;
+      margin-top: 6px;
+    }
+    kbd {
+      font-family: var(--mono);
+      background: var(--bg-sunken);
+      border: 1px solid var(--border);
+      border-bottom-width: 2px;
+      border-radius: 3px;
+      padding: 1px 5px;
+      font-size: 11px;
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <h1>Focus Guardian · Trace Viewer</h1>
+    <nav class="tabs" id="tabs">
+      <a href="#/" data-route="/">Sessions</a>
+      <a href="#/metrics" data-route="/metrics">Metrics</a>
+      <a href="/editor">Editor</a>
+    </nav>
+    <span id="mode-badge" class="badge"></span>
+  </header>
+  <main id="app"><div class="empty"><span class="spinner"></span> Loading…</div></main>
+  <noscript>
+    <main>
+      <div class="banner error">
+        JavaScript is required to view trace sessions. Please enable it and reload.
+      </div>
+      <table class="sessions">
+        <thead><tr><th>Started</th><th>Source</th><th>Outcome</th><th>Model</th><th>Turns</th><th>Tools</th><th>Elapsed</th><th>Cost</th></tr></thead>
+        <tbody><tr><td colspan="8">(JavaScript required)</td></tr></tbody>
+      </table>
+    </main>
+  </noscript>
+
+<script>
+"use strict";
+// ───────────────────────────────────────────────────────────────────────
+// API client
+// ───────────────────────────────────────────────────────────────────────
+const API = {
+  async listSessions(params) {
+    const qs = toQuery(params);
+    return await fetchJSON(`/api/sessions${qs ? "?" + qs : ""}`);
+  },
+  async getSession(sid) {
+    return await fetchJSON(`/api/sessions/${encodeURIComponent(sid)}`);
+  },
+  async listEvents(sid, { since = 0, bodyInline = false } = {}) {
+    const params = { session: sid };
+    if (since) params.since = since;
+    if (bodyInline) params.body_inline = 1;
+    return await fetchJSON(`/api/events?${toQuery(params)}`);
+  },
+  async getEventBody(sid, eventId) {
+    return await fetchJSON(
+      `/api/events?session=${encodeURIComponent(sid)}&event_id=${eventId}&body_inline=1`
+    );
+  },
+  async getMetrics() {
+    return await fetchJSON(`/api/metrics`);
+  },
+};
+
+function toQuery(params) {
+  const parts = [];
+  for (const [k, v] of Object.entries(params || {})) {
+    if (v === undefined || v === null || v === "") continue;
+    parts.push(encodeURIComponent(k) + "=" + encodeURIComponent(v));
+  }
+  return parts.join("&");
+}
+
+async function fetchJSON(url) {
+  let res;
+  try {
+    res = await fetch(url, { headers: { Accept: "application/json" } });
+  } catch (e) {
+    const err = new Error("Network error: " + e.message);
+    err.cause = e;
+    throw err;
+  }
+  let data = null;
+  const text = await res.text();
+  if (text) {
+    try { data = JSON.parse(text); }
+    catch (_) { /* leave data null; raw text below */ }
+  }
+  if (!res.ok) {
+    const msg = (data && (data.error || data.detail)) || text || res.statusText;
+    const err = new Error(`HTTP ${res.status}: ${msg}`);
+    err.status = res.status;
+    err.body = data;
+    throw err;
+  }
+  return data === null ? {} : data;
+}
+
+// ───────────────────────────────────────────────────────────────────────
+// Helpers
+// ───────────────────────────────────────────────────────────────────────
+function fmtTs(ms) {
+  if (!ms) return "—";
+  const d = new Date(ms);
+  if (isNaN(d.getTime())) return "—";
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ` +
+         `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+function fmtTsShort(ms) {
+  if (!ms) return "—";
+  const d = new Date(ms);
+  if (isNaN(d.getTime())) return "—";
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}.` +
+         String(d.getMilliseconds()).padStart(3, "0");
+}
+function fmtMs(ms) {
+  if (ms === null || ms === undefined) return "—";
+  if (ms < 1000) return ms + " ms";
+  return (ms / 1000).toFixed(2) + " s";
+}
+function fmtCost(usd) {
+  if (usd === null || usd === undefined) return "—";
+  return "$" + Number(usd).toFixed(4);
+}
+function escapeHTML(s) {
+  if (s === null || s === undefined) return "";
+  return String(s)
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
+function el(tag, attrs = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === "class") node.className = v;
+    else if (k === "style" && typeof v === "object") Object.assign(node.style, v);
+    else if (k.startsWith("on") && typeof v === "function") node.addEventListener(k.slice(2), v);
+    else if (k === "html") node.innerHTML = v;
+    else if (v !== false && v !== null && v !== undefined) node.setAttribute(k, v);
+  }
+  for (const c of children) {
+    if (c === null || c === undefined || c === false) continue;
+    if (typeof c === "string" || typeof c === "number") node.appendChild(document.createTextNode(String(c)));
+    else node.appendChild(c);
+  }
+  return node;
+}
+function classifyOutcome(o) {
+  if (!o) return "outcome-running";
+  if (o === "success") return "outcome-success";
+  if (o === "failed" || o === "timeout") return "outcome-failed";
+  return "outcome-" + o;
+}
+
+// ───────────────────────────────────────────────────────────────────────
+// Router (hash-based, works on file://)
+// ───────────────────────────────────────────────────────────────────────
+function parseRoute() {
+  let h = location.hash || "#/";
+  if (!h.startsWith("#")) h = "#" + h;
+  const path = h.slice(1) || "/";
+  const [pathname, query = ""] = path.split("?");
+  const qp = {};
+  for (const part of query.split("&")) {
+    if (!part) continue;
+    const [k, v = ""] = part.split("=");
+    qp[decodeURIComponent(k)] = decodeURIComponent(v);
+  }
+  return { pathname, qp };
+}
+function updateQuery(newQP) {
+  const { pathname } = parseRoute();
+  const qs = toQuery(newQP);
+  const target = "#" + pathname + (qs ? "?" + qs : "");
+  if (location.hash !== target) history.replaceState(null, "", target);
+}
+function highlightTab(pathname) {
+  for (const a of document.querySelectorAll("nav.tabs a")) {
+    const r = a.getAttribute("data-route");
+    let active = false;
+    if (r === "/") active = pathname === "/" || pathname.startsWith("/run");
+    else active = pathname.startsWith(r);
+    a.classList.toggle("active", active);
+  }
+}
+
+// ───────────────────────────────────────────────────────────────────────
+// Banner / loading helpers
+// ───────────────────────────────────────────────────────────────────────
+let _bannerTimer = null;
+function showBanner(host, kind, msg) {
+  const existing = host.querySelector(".banner");
+  if (existing) existing.remove();
+  const b = el("div", { class: "banner " + kind }, msg);
+  host.insertBefore(b, host.firstChild);
+  if (kind === "info") {
+    if (_bannerTimer) clearTimeout(_bannerTimer);
+    _bannerTimer = setTimeout(() => b.remove(), 3000);
+  }
+}
+
+// ───────────────────────────────────────────────────────────────────────
+// Page: sessions list
+// ───────────────────────────────────────────────────────────────────────
+const SORTABLE = [
+  { key: "started_at_ms", label: "Started" },
+  { key: "source", label: "Source" },
+  { key: "outcome", label: "Outcome" },
+  { key: "model", label: "Model" },
+  { key: "total_turns", label: "Turns" },
+  { key: "total_tool_calls", label: "Tools" },
+  { key: "total_elapsed_ms", label: "Elapsed" },
+  { key: "total_cost_usd", label: "Cost" },
+];
+
+async function renderSessionsList(app, qp) {
+  const limit = Number(qp.limit) || 50;
+  const offset = Number(qp.offset) || 0;
+  const sort = qp.sort || "started_at_ms";
+  const dir = qp.dir === "asc" ? "asc" : "desc";
+
+  app.innerHTML = "";
+
+  // Filter form
+  const form = el("form", { class: "filters", onsubmit: (e) => {
+    e.preventDefault();
+    const data = new FormData(form);
+    const newQP = {};
+    for (const [k, v] of data.entries()) {
+      const s = String(v).trim();
+      if (s) newQP[k] = s;
+    }
+    newQP.sort = sort;
+    newQP.dir = dir;
+    newQP.offset = "0";
+    updateQuery(newQP);
+    render();
+  }},
+    el("label", {}, "Source",
+      el("input", { name: "source", value: qp.source || "", placeholder: "chat_voice / cron_* …" })),
+    el("label", {}, "Outcome",
+      (() => {
+        const s = el("select", { name: "outcome" });
+        for (const v of ["", "success", "failed", "timeout", "blocked", "cancelled"]) {
+          const opt = el("option", { value: v }, v || "(any)");
+          if ((qp.outcome || "") === v) opt.selected = true;
+          s.appendChild(opt);
+        }
+        return s;
+      })()),
+    el("label", {}, "From",
+      el("input", { name: "from", type: "datetime-local", value: qp.from || "" })),
+    el("label", {}, "To",
+      el("input", { name: "to", type: "datetime-local", value: qp.to || "" })),
+    el("label", {}, "Model",
+      el("input", { name: "model", value: qp.model || "", placeholder: "any" })),
+    el("button", { class: "primary", type: "submit" }, "Apply"),
+    el("button", { type: "button", onclick: () => { updateQuery({ sort, dir }); render(); } }, "Reset"),
+  );
+  app.appendChild(form);
+
+  const status = el("div", { class: "empty" }, el("span", { class: "spinner" }), " Loading sessions…");
+  app.appendChild(status);
+
+  let data;
+  try {
+    data = await API.listSessions({
+      source: qp.source,
+      outcome: qp.outcome,
+      from: qp.from,
+      to: qp.to,
+      model: qp.model,
+      limit,
+      offset,
+      sort,
+      dir,
+    });
+  } catch (e) {
+    status.remove();
+    showBanner(app, "error", `Failed to load sessions: ${e.message}`);
+    return;
+  }
+  status.remove();
+
+  // /api/sessions may return either a row array or a paged envelope.
+  const sessions = Array.isArray(data)
+    ? data
+    : (Array.isArray(data.sessions) ? data.sessions : (data.rows || []));
+  const total = Array.isArray(data) ? data.length : (data.total ?? sessions.length);
+
+  // Client-side sort fallback if server doesn't sort
+  const cmp = (a, b) => {
+    const av = a[sort], bv = b[sort];
+    if (av === bv) return 0;
+    if (av === null || av === undefined) return 1;
+    if (bv === null || bv === undefined) return -1;
+    return dir === "asc" ? (av < bv ? -1 : 1) : (av > bv ? -1 : 1);
+  };
+  sessions.sort(cmp);
+
+  if (sessions.length === 0) {
+    app.appendChild(el("div", { class: "empty" }, "No sessions match these filters."));
+    return;
+  }
+
+  const table = el("table", { class: "sessions" });
+  const thead = el("thead");
+  const trh = el("tr");
+  for (const col of SORTABLE) {
+    const arrow = sort === col.key ? (dir === "asc" ? " ↑" : " ↓") : "";
+    const th = el("th", { onclick: () => {
+      const nextDir = sort === col.key && dir === "desc" ? "asc" : "desc";
+      updateQuery({ ...qp, sort: col.key, dir: nextDir, offset: "0" });
+      render();
+    } }, col.label, el("span", { class: "arrow" }, arrow));
+    trh.appendChild(th);
+  }
+  thead.appendChild(trh);
+  table.appendChild(thead);
+
+  const tbody = el("tbody");
+  for (const s of sessions) {
+    const tr = el("tr", {
+      class: "row",
+      onclick: () => { location.hash = "#/run/" + encodeURIComponent(s.id); },
+    },
+      el("td", { class: "mono" }, fmtTs(s.started_at_ms)),
+      el("td", { class: "mono" }, s.source || "—"),
+      el("td", { class: classifyOutcome(s.outcome) }, s.outcome || "(running)"),
+      el("td", { class: "mono", style: { fontSize: "12px" } }, s.model || "—"),
+      el("td", {}, s.total_turns ?? "—"),
+      el("td", {}, s.total_tool_calls ?? "—"),
+      el("td", {}, fmtMs(s.total_elapsed_ms)),
+      el("td", {}, fmtCost(s.total_cost_usd)),
+    );
+    tbody.appendChild(tr);
+  }
+  table.appendChild(tbody);
+  app.appendChild(table);
+
+  // Pagination
+  const pageNum = Math.floor(offset / limit) + 1;
+  const totalPages = Math.max(1, Math.ceil(total / limit));
+  const pagBar = el("div", { class: "pagination" },
+    `Showing ${offset + 1}–${offset + sessions.length} of ${total}`,
+    el("button", { disabled: offset === 0, onclick: () => {
+      updateQuery({ ...qp, offset: String(Math.max(0, offset - limit)) });
+      render();
+    } }, "← Prev"),
+    `Page ${pageNum} / ${totalPages}`,
+    el("button", { disabled: offset + sessions.length >= total, onclick: () => {
+      updateQuery({ ...qp, offset: String(offset + limit) });
+      render();
+    } }, "Next →"),
+  );
+  app.appendChild(pagBar);
+  app.appendChild(el("div", { class: "hint" },
+    "Click a row to open the session detail.  Sort by clicking column headers."));
+}
+
+// ───────────────────────────────────────────────────────────────────────
+// Page: run detail
+// ───────────────────────────────────────────────────────────────────────
+const _runState = { selectedIdx: 0, events: [], sid: null };
+
+function _fmtCharCount(s) {
+  if (s === null || s === undefined) return "";
+  const n = String(s).length;
+  return n.toLocaleString() + " chars";
+}
+
+function _renderPanel({ title, content, emptyMsg, lang }) {
+  // Single text panel. If `content` is null/undefined/empty → "Not recorded".
+  // Otherwise render a <pre> in a closed <details>.
+  const has = content !== null && content !== undefined && String(content).length > 0;
+  const meta = has ? _fmtCharCount(content) : "not recorded";
+  const summary = el("summary", {},
+    title,
+    el("span", { class: "panel-meta" }, "(" + meta + ")"));
+  const bodyChildren = has
+    ? [el("pre", { class: "panel-pre" }, String(content))]
+    : [el("div", { class: "panel-empty" }, emptyMsg || "Not recorded (no version linked, or pre-bootstrap session).")];
+  return el("details", { class: "run-panel" + (lang ? " run-panel-" + lang : "") },
+    summary,
+    el("div", { class: "panel-body" }, ...bodyChildren));
+}
+
+// ───────────────────────────────────────────────────────────────────────
+// Messages / conversation panel
+// ───────────────────────────────────────────────────────────────────────
+//
+// Renders the full chronological exchange (user / assistant / tool_call /
+// tool_result) inside the run detail page. This is what the user means by
+// "complete input and output" — the per-turn LLM I/O, not just the final
+// response.
+//
+// Data source: `chat_turn` and `tool_call` events in the session's event
+// stream. Both event kinds carry their full body in the JSONL files
+// referenced by `trace_events_meta.jsonl_path` + byte offset; the API
+// exposes them inline when called with `body_inline=1`.
+//
+// Loading strategy: lazy — the <details> panel triggers a single batched
+// fetch the first time it's expanded, so opening a session doesn't pay
+// the cost when the user only cares about meta/SP.
+
+function _shorten(s, max) {
+  if (s === null || s === undefined) return "";
+  const str = typeof s === "string" ? s : JSON.stringify(s, null, 2);
+  if (str.length <= max) return str;
+  return str.slice(0, max) + " … (" + (str.length - max) + " more chars)";
+}
+
+function _msgContentString(content) {
+  // chat_turn.content is either a string (simple text) or an array of
+  // OpenAI-style content blocks ({type: 'text', text: ...} / {type: 'image_url', ...}).
+  if (content === null || content === undefined) return "";
+  if (typeof content === "string") return content;
+  if (Array.isArray(content)) {
+    return content.map((blk) => {
+      if (!blk || typeof blk !== "object") return String(blk);
+      if (blk.type === "text" && typeof blk.text === "string") return blk.text;
+      if (blk.type === "image_url") return "[image]";
+      if (blk.type === "image_path") return "[image: " + (blk.path || "") + "]";
+      return JSON.stringify(blk);
+    }).join("\n\n");
+  }
+  // Fallback for unexpected shapes
+  return JSON.stringify(content, null, 2);
+}
+
+function _renderCollapsibleContent(text, collapsedThreshold) {
+  // Renders a <pre> with a "Show more / Show less" toggle when text is
+  // longer than threshold. Returns an array of elements (pre + optional button).
+  const threshold = collapsedThreshold || 400;
+  const isLong = text.length > threshold;
+  const pre = el("pre", {
+    class: "msg-content" + (isLong ? " msg-content-collapsed" : ""),
+  }, text);
+  if (!isLong) return [pre];
+  const btn = el("button", { class: "msg-expand" }, "Show full content");
+  btn.addEventListener("click", () => {
+    const expanded = pre.classList.toggle("msg-content-collapsed");
+    btn.textContent = expanded ? "Show full content" : "Collapse";
+  });
+  return [pre, btn];
+}
+
+function _renderChatTurnRow(ev, body) {
+  const role = body.role || "?";
+  const rolelower = role.toLowerCase();
+  const rowClass = "msg-row msg-" + rolelower;
+  const meta = [];
+  if (ev.turn_id !== null && ev.turn_id !== undefined) meta.push("T" + ev.turn_id);
+  meta.push(fmtTsShort(ev.ts_ms));
+  if (ev.elapsed_ms !== null && ev.elapsed_ms !== undefined) meta.push(fmtMs(ev.elapsed_ms));
+  const content = _msgContentString(body.content);
+  const hasToolCalls = Array.isArray(body.tool_calls) && body.tool_calls.length > 0;
+  const children = [
+    el("div", { class: "msg-head" },
+      el("span", { class: "msg-role" }, role),
+      el("span", { class: "msg-meta" }, meta.join(" · "))),
+  ];
+  if (content) {
+    for (const c of _renderCollapsibleContent(content)) children.push(c);
+  } else if (!hasToolCalls) {
+    children.push(el("div", { class: "panel-empty" }, "(empty content)"));
+  }
+  if (hasToolCalls) {
+    const tcSummary = body.tool_calls.map((tc) => {
+      const name = tc && tc.function && tc.function.name ? tc.function.name : (tc && tc.name) || "?";
+      return "→ " + name;
+    }).join("  ");
+    children.push(el("div", { class: "msg-meta" },
+      "Tool calls (" + body.tool_calls.length + "): " + tcSummary));
+  }
+  return el("div", { class: rowClass }, ...children);
+}
+
+function _renderToolCallRow(ev, body) {
+  const tname = body.tool_name || ev.tool_name || "?";
+  const ok = body.tool_ok !== undefined ? body.tool_ok : ev.tool_ok;
+  const meta = [];
+  if (ev.turn_id !== null && ev.turn_id !== undefined) meta.push("T" + ev.turn_id);
+  meta.push(fmtTsShort(ev.ts_ms));
+  if (ev.elapsed_ms !== null && ev.elapsed_ms !== undefined) meta.push(fmtMs(ev.elapsed_ms));
+  if (ok === 0 || ok === false) meta.push("FAILED");
+  const argsStr = body.args !== undefined ? _shorten(body.args, 4000) : "";
+  const resultStr = body.result !== undefined ? _shorten(body.result, 4000) : "";
+  const children = [
+    el("div", { class: "msg-head" },
+      el("span", { class: "msg-role" }, "tool · " + tname),
+      el("span", { class: "msg-meta" }, meta.join(" · "))),
+  ];
+  if (argsStr) {
+    children.push(el("div", { class: "msg-tool-args" }, el("h5", {}, "args")));
+    for (const c of _renderCollapsibleContent(argsStr)) children.push(c);
+  }
+  if (resultStr) {
+    children.push(el("div", { class: "msg-tool-result-content" }, el("h5", {}, "result")));
+    for (const c of _renderCollapsibleContent(resultStr)) children.push(c);
+  }
+  const rowClass = "msg-row msg-tool" + ((ok === 0 || ok === false) ? "" : "");
+  return el("div", { class: rowClass }, ...children);
+}
+
+function _renderMessageRows(events) {
+  // events are expected to be the body-inlined slice. Filter + sort
+  // chronologically; assistant chat_turn carrying tool_calls + subsequent
+  // tool_call events will render naturally in order.
+  const rows = [];
+  const filtered = events.filter((ev) => ev.type === "chat_turn" || ev.type === "tool_call");
+  filtered.sort((a, b) => (a.ts_ms || 0) - (b.ts_ms || 0));
+  for (const ev of filtered) {
+    const body = ev.body && typeof ev.body === "object" ? ev.body : {};
+    if (ev.type === "chat_turn") {
+      rows.push(_renderChatTurnRow(ev, body));
+    } else if (ev.type === "tool_call") {
+      rows.push(_renderToolCallRow(ev, body));
+    }
+  }
+  return rows;
+}
+
+function _renderMessagesPanel(sid, eventsHint) {
+  // <details> with lazy body fetch on first expand. eventsHint is the
+  // already-loaded event meta list; we use it to compute the summary count
+  // up front so the panel header is informative even when closed.
+  const hint = Array.isArray(eventsHint) ? eventsHint : [];
+  const conversationCount = hint.filter((ev) =>
+    ev.type === "chat_turn" || ev.type === "tool_call"
+  ).length;
+  const summary = el("summary", {},
+    "Conversation",
+    el("span", { class: "panel-meta" },
+      "(" + (conversationCount === 0 ? "no" : conversationCount) +
+      " message" + (conversationCount === 1 ? "" : "s") + ")"));
+  const body = el("div", { class: "panel-body" },
+    el("div", { class: "msg-loading" }, "(expand to load full content)"));
+  const panel = el("details", { class: "run-panel" }, summary, body);
+  if (conversationCount === 0) return panel;
+  let loaded = false;
+  panel.addEventListener("toggle", async () => {
+    if (!panel.open || loaded) return;
+    loaded = true;
+    body.innerHTML = "";
+    body.appendChild(el("div", { class: "msg-loading" },
+      el("span", { class: "spinner" }), " Loading conversation…"));
+    let resp;
+    try {
+      resp = await API.listEvents(sid, { bodyInline: true });
+    } catch (e) {
+      body.innerHTML = "";
+      body.appendChild(el("div", { class: "msg-error" },
+        "Failed to load conversation: " + e.message));
+      loaded = false;  // allow retry
+      return;
+    }
+    const eventsFull = Array.isArray(resp) ? resp : (resp && resp.events) || [];
+    const rows = _renderMessageRows(eventsFull);
+    body.innerHTML = "";
+    if (rows.length === 0) {
+      body.appendChild(el("div", { class: "panel-empty" },
+        "No chat_turn or tool_call events recorded for this session."));
+      return;
+    }
+    const thread = el("div", { class: "msg-thread" }, ...rows);
+    body.appendChild(thread);
+  });
+  return panel;
+}
+
+function _renderToolsPanel(toolVersions) {
+  // List of advertised tools for the session. Each is itself a closed
+  // <details> exposing description + schema_json.
+  const arr = Array.isArray(toolVersions) ? toolVersions : [];
+  const summary = el("summary", {},
+    "Tools",
+    el("span", { class: "panel-meta" }, "(" + arr.length + " advertised)"));
+  let bodyChildren;
+  if (arr.length === 0) {
+    bodyChildren = [el("div", { class: "panel-empty" }, "No tools recorded for this session.")];
+  } else {
+    bodyChildren = arr.map((tv) => {
+      const tname = tv.tool_name || "(unnamed)";
+      const desc = tv.description;
+      const schema = tv.schema_json;
+      const vid = tv.tool_sp_version_id;
+      const toolSummary = el("summary", {},
+        tname,
+        vid !== null && vid !== undefined
+          ? el("span", { class: "panel-meta" }, "v." + vid)
+          : null,
+        el("span", { class: "panel-meta" },
+          desc ? _fmtCharCount(desc) + " desc" : "desc not recorded"));
+      const bodyParts = [];
+      bodyParts.push(el("h4", {}, "description"));
+      bodyParts.push(
+        desc
+          ? el("pre", { class: "panel-pre" }, String(desc))
+          : el("div", { class: "panel-empty" }, "Not recorded."));
+      bodyParts.push(el("h4", {}, "schema_json"));
+      bodyParts.push(
+        schema
+          ? el("pre", { class: "panel-pre" }, String(schema))
+          : el("div", { class: "panel-empty" }, "Not recorded."));
+      return el("details", { class: "tool-row" },
+        toolSummary,
+        el("div", { class: "tool-row-body" }, ...bodyParts));
+    });
+  }
+  return el("details", { class: "run-panel" },
+    summary,
+    el("div", { class: "panel-body" }, ...bodyChildren));
+}
+
+function renderRunPanels(session, sid, events) {
+  // Default ALL panels collapsed — each blob can run multi-KB and we
+  // don't want the page to scroll past the event timeline on open.
+  const container = el("div", { class: "run-panels" });
+
+  // 0) Conversation (the per-turn user / assistant / tool exchanges).
+  //    This is the "complete input + output" the user actually cares
+  //    about; sits at the very top. Lazy-loads bodies via body_inline
+  //    on first expand. Skipped when there are no chat_turn / tool_call
+  //    events at all.
+  container.appendChild(_renderMessagesPanel(sid, events));
+
+  // 1) Final response. The API field remains
+  //    `final_response_preview` for compatibility.
+  container.appendChild(_renderPanel({
+    title: "Final response",
+    content: session.final_response_preview,
+    emptyMsg: "No final response captured for this session.",
+  }));
+
+  // 2) System prompt (the SP layer text the agent actually saw).
+  container.appendChild(_renderPanel({
+    title: "System prompt",
+    content: session.sp_content,
+    emptyMsg: "No sp_version linked (sp_version_id is NULL).",
+  }));
+
+  // 3-5) Memory pack: MEMORY.md / USER.md / SOUL.md, three separate
+  //      panels so they collapse independently.
+  container.appendChild(_renderPanel({
+    title: "Memory · MEMORY.md",
+    content: session.memory_md,
+    emptyMsg: "No memory_snapshot linked.",
+  }));
+  container.appendChild(_renderPanel({
+    title: "Memory · USER.md",
+    content: session.user_md,
+    emptyMsg: "No memory_snapshot linked.",
+  }));
+  container.appendChild(_renderPanel({
+    title: "Memory · SOUL.md",
+    content: session.soul_md,
+    emptyMsg: "No memory_snapshot linked.",
+  }));
+
+  // 6) Tool versions (description + schema_json per tool).
+  container.appendChild(_renderToolsPanel(session.tool_versions));
+
+  return container;
+}
+
+async function renderRunDetail(app, sid) {
+  app.innerHTML = "";
+
+  const meta = el("dl", { class: "run-meta" });
+  meta.appendChild(el("div", {},
+    el("dt", {}, "Session ID"),
+    el("dd", { class: "mono" }, sid)));
+  app.appendChild(el("div", {},
+    el("a", { href: "#/" }, "← Back to sessions")));
+  app.appendChild(meta);
+
+  const split = el("div", { class: "run-split" });
+  const eventsList = el("div", { class: "events-list" },
+    el("div", { class: "empty" }, el("span", { class: "spinner" }), " Loading events…"));
+  const body = el("div", { class: "event-body empty" }, "Select an event on the left to view its body.");
+  split.appendChild(eventsList);
+  split.appendChild(body);
+  app.appendChild(split);
+
+  let sessionResp, eventsResp;
+  try {
+    [sessionResp, eventsResp] = await Promise.all([
+      API.getSession(sid),
+      API.listEvents(sid),
+    ]);
+  } catch (e) {
+    if (e.status === 404) {
+      eventsList.innerHTML = "";
+      eventsList.appendChild(el("div", { class: "empty" }, "Session not found."));
+    } else {
+      showBanner(app, "error", `Failed to load session: ${e.message}`);
+    }
+    return;
+  }
+  const session = (sessionResp && sessionResp.session) || sessionResp || {};
+  // /api/events may return either an event array or an envelope.
+  const events = Array.isArray(eventsResp)
+    ? eventsResp
+    : (eventsResp && eventsResp.events) || [];
+  _runState.events = events;
+  _runState.sid = sid;
+  _runState.selectedIdx = 0;
+
+  // Populate meta
+  meta.innerHTML = "";
+  const m = (label, value) => meta.appendChild(el("div", {},
+    el("dt", {}, label),
+    el("dd", {}, value)));
+  m("Session ID", el("span", { class: "mono" }, sid));
+  m("Source", el("span", { class: "mono" }, session.source || "—"));
+  m("Outcome", el("span", { class: classifyOutcome(session.outcome) }, session.outcome || "(running)"));
+  m("Started", fmtTs(session.started_at_ms));
+  m("Ended", fmtTs(session.ended_at_ms));
+  m("Elapsed", fmtMs(session.total_elapsed_ms));
+  m("Model", el("span", { class: "mono" }, session.model || "—"));
+  m("Turns", String(session.total_turns ?? "—"));
+  m("Tool calls", String(session.total_tool_calls ?? "—"));
+  m("Cost", fmtCost(session.total_cost_usd));
+  if (session.sp_version_id !== undefined && session.sp_version_id !== null) {
+    const link = el("a", { href: "#/editor/sp" }, "v." + session.sp_version_id);
+    m("SP version", link);
+  }
+  m("Parent", session.parent_session_id
+    ? el("a", { href: "#/run/" + encodeURIComponent(session.parent_session_id) }, session.parent_session_id)
+    : "—");
+  // Collapsible panels: conversation (per-turn user/assistant/tool, the
+  // "complete input + output") / final response / system prompt / memory
+  // pack (MEMORY/USER/SOUL) / tools (description + schema). All
+  // default-collapsed because each blob can run multi-KB; the conversation
+  // panel additionally lazy-fetches body_inline only when first expanded.
+  app.insertBefore(renderRunPanels(session, sid, events), split);
+
+  // Render events list
+  eventsList.innerHTML = "";
+  if (events.length === 0) {
+    eventsList.appendChild(el("div", { class: "empty" }, "No events for this session."));
+    return;
+  }
+
+  for (let i = 0; i < events.length; i++) {
+    const ev = events[i];
+    const row = el("div", {
+      class: "event" + (i === 0 ? " selected" : ""),
+      "data-idx": String(i),
+      onclick: () => selectEvent(i),
+    },
+      el("div", {},
+        el("span", { class: "e-turn" }, ev.turn_id !== null && ev.turn_id !== undefined ? "T" + ev.turn_id : "—"),
+        el("span", { class: "e-type" }, ev.type),
+        " ", el("span", { class: "e-ts" }, fmtTsShort(ev.ts_ms))),
+      el("div", { class: "e-summary" }, summarizeEvent(ev)),
+    );
+    eventsList.appendChild(row);
+  }
+  await selectEvent(0);
+}
+
+function summarizeEvent(ev) {
+  const parts = [];
+  if (ev.tool_name) parts.push("tool=" + ev.tool_name);
+  if (ev.tool_call_id) parts.push("id=" + ev.tool_call_id);
+  if (ev.tool_ok === 0) parts.push("FAILED");
+  if (ev.elapsed_ms !== null && ev.elapsed_ms !== undefined) parts.push(fmtMs(ev.elapsed_ms));
+  if (ev.request_count) parts.push("retry=" + ev.request_count);
+  return parts.join(" · ") || "—";
+}
+
+async function selectEvent(idx) {
+  const events = _runState.events;
+  if (idx < 0 || idx >= events.length) return;
+  _runState.selectedIdx = idx;
+  const rows = document.querySelectorAll(".events-list .event");
+  rows.forEach((r, i) => r.classList.toggle("selected", i === idx));
+  const selectedRow = rows[idx];
+  if (selectedRow) selectedRow.scrollIntoView({ block: "nearest" });
+
+  const body = document.querySelector(".event-body");
+  body.classList.add("empty");
+  body.textContent = "Loading event body…";
+  const ev = events[idx];
+
+  let bodyJSON = ev.body;
+  if (bodyJSON === undefined) {
+    try {
+      const resp = await API.getEventBody(_runState.sid, ev.id);
+      bodyJSON = resp.body !== undefined ? resp.body : resp;
+    } catch (e) {
+      body.classList.add("empty");
+      body.textContent = "Failed to load event body: " + e.message;
+      return;
+    }
+  }
+  body.classList.remove("empty");
+  try {
+    body.textContent = JSON.stringify(bodyJSON, null, 2);
+  } catch (_) {
+    body.textContent = String(bodyJSON);
+  }
+}
+
+function installRunKeyboard() {
+  if (window._runKeyboardInstalled) return;
+  window._runKeyboardInstalled = true;
+  document.addEventListener("keydown", (e) => {
+    if (!parseRoute().pathname.startsWith("/run/")) return;
+    if (e.target && (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA")) return;
+    if (e.key === "j") {
+      e.preventDefault();
+      selectEvent(Math.min(_runState.events.length - 1, _runState.selectedIdx + 1));
+    } else if (e.key === "k") {
+      e.preventDefault();
+      selectEvent(Math.max(0, _runState.selectedIdx - 1));
+    }
+  });
+}
+
+// ───────────────────────────────────────────────────────────────────────
+// Page: metrics
+// ───────────────────────────────────────────────────────────────────────
+async function renderMetrics(app) {
+  app.innerHTML = "";
+  app.appendChild(el("h2", { style: { margin: "8px 0 14px 0", fontSize: "16px" } }, "Metrics"));
+  const status = el("div", { class: "empty" }, el("span", { class: "spinner" }), " Loading metrics…");
+  app.appendChild(status);
+
+  let m;
+  try { m = await API.getMetrics(); }
+  catch (e) {
+    status.remove();
+    showBanner(app, "error", `Failed to load metrics: ${e.message}`);
+    return;
+  }
+  status.remove();
+
+  const kpis = el("div", { class: "kpi-grid" });
+  const kpi = (label, value, sub) => kpis.appendChild(el("div", { class: "kpi" },
+    el("div", { class: "kpi-label" }, label),
+    el("div", { class: "kpi-value" }, value),
+    sub ? el("div", { class: "kpi-sub" }, sub) : null,
+  ));
+  kpi("Sessions", String(m.total_sessions ?? 0), m.window ? `last ${m.window}` : null);
+  const sr = (m.success_rate ?? 0) * 100;
+  kpi("Success rate", sr.toFixed(1) + "%");
+  kpi("Total cost", "$" + Number(m.total_cost_usd ?? 0).toFixed(3));
+  kpi("Turns", String(m.total_turns ?? 0));
+  kpi("Tool calls", String(m.total_tool_calls ?? 0));
+  kpi("p50 elapsed", fmtMs(m.p50_elapsed_ms));
+  kpi("p95 elapsed", fmtMs(m.p95_elapsed_ms));
+  app.appendChild(kpis);
+
+  if (Array.isArray(m.by_source) && m.by_source.length) {
+    app.appendChild(renderBarChart("By source", m.by_source.map((r) => ({ label: r.source, value: r.count }))));
+  }
+  if (Array.isArray(m.by_outcome) && m.by_outcome.length) {
+    app.appendChild(renderBarChart("By outcome", m.by_outcome.map((r) => ({ label: r.outcome, value: r.count }))));
+  }
+}
+
+function renderBarChart(title, rows) {
+  const container = el("section", { class: "chart" });
+  container.appendChild(el("h2", {}, title));
+  if (!rows.length) {
+    container.appendChild(el("div", { class: "empty" }, "No data."));
+    return container;
+  }
+  const W = 720, ROW_H = 24, GAP = 6, PAD_L = 160, PAD_R = 60;
+  const H = rows.length * (ROW_H + GAP) + 8;
+  const max = Math.max(1, ...rows.map((r) => r.value));
+  const innerW = W - PAD_L - PAD_R;
+  const svgNS = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(svgNS, "svg");
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  svg.setAttribute("width", "100%");
+  svg.setAttribute("style", "max-width: 720px; display: block;");
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i];
+    const y = i * (ROW_H + GAP);
+    const w = (r.value / max) * innerW;
+    const label = document.createElementNS(svgNS, "text");
+    label.setAttribute("x", PAD_L - 8);
+    label.setAttribute("y", y + ROW_H / 2 + 4);
+    label.setAttribute("text-anchor", "end");
+    label.setAttribute("font-size", "12");
+    label.setAttribute("font-family", "var(--mono)");
+    label.setAttribute("fill", "currentColor");
+    label.textContent = r.label;
+    svg.appendChild(label);
+    const rect = document.createElementNS(svgNS, "rect");
+    rect.setAttribute("x", PAD_L);
+    rect.setAttribute("y", y);
+    rect.setAttribute("width", String(Math.max(0.5, w)));
+    rect.setAttribute("height", String(ROW_H));
+    rect.setAttribute("fill", "var(--accent)");
+    rect.setAttribute("rx", "2");
+    svg.appendChild(rect);
+    const valText = document.createElementNS(svgNS, "text");
+    valText.setAttribute("x", PAD_L + w + 6);
+    valText.setAttribute("y", y + ROW_H / 2 + 4);
+    valText.setAttribute("font-size", "12");
+    valText.setAttribute("fill", "currentColor");
+    valText.textContent = String(r.value);
+    svg.appendChild(valText);
+  }
+  container.appendChild(svg);
+  return container;
+}
+
+// ───────────────────────────────────────────────────────────────────────
+// Page: read-only editor placeholder
+// ───────────────────────────────────────────────────────────────────────
+function renderEditorStub(app, pathname) {
+  app.innerHTML = "";
+  const stub = el("div", { class: "editor-stub" },
+    el("h2", {}, "Read-only viewer"),
+    el("p", {}, `Route ${pathname} does not provide editing in this build.`),
+    el("p", { style: { marginTop: "20px" } }, el("a", { href: "#/" }, "← Back to sessions")),
+  );
+  app.appendChild(stub);
+}
+
+// ───────────────────────────────────────────────────────────────────────
+// Top-level router
+// ───────────────────────────────────────────────────────────────────────
+async function render() {
+  const app = document.getElementById("app");
+  const { pathname, qp } = parseRoute();
+  highlightTab(pathname);
+
+  try {
+    if (pathname === "/" || pathname === "") {
+      await renderSessionsList(app, qp);
+    } else if (pathname.startsWith("/run/")) {
+      const sid = decodeURIComponent(pathname.slice("/run/".length));
+      await renderRunDetail(app, sid);
+      installRunKeyboard();
+    } else if (pathname === "/metrics") {
+      await renderMetrics(app);
+    } else if (pathname === "/editor" || pathname.startsWith("/editor/")) {
+      renderEditorStub(app, pathname);
+    } else {
+      app.innerHTML = "";
+      app.appendChild(el("div", { class: "empty" },
+        "Page not found: ", el("span", { class: "mono" }, pathname),
+        el("br"), el("a", { href: "#/" }, "← Back to sessions")));
+    }
+  } catch (e) {
+    app.innerHTML = "";
+    showBanner(app, "error", "Render error: " + e.message);
+    console.error(e);
+  }
+}
+
+window.addEventListener("hashchange", render);
+window.addEventListener("DOMContentLoaded", () => {
+  const badge = document.getElementById("mode-badge");
+  badge.textContent = "LIVE";
+  if (!location.hash) location.hash = "#/";
+  render();
+});
+</script>
+</body>
+</html>

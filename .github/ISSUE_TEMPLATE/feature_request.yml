@@ -1,0 +1,19 @@
+name: Feature request
+description: Propose a narrowly scoped public feature
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: User problem
+      description: What concrete user problem should be solved?
+    validations:
+      required: true
+  - type: textarea
+    id: security
+    attributes:
+      label: Permission and data impact
+      description: Note new permissions, data retention, network calls, or tool authority.
+    validations:
+      required: true

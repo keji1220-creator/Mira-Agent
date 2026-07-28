@@ -1,0 +1,24 @@
+{
+  "capture": {
+    "min_capture_gap_seconds": 5.0,
+    "same_window_dedup_seconds": 30.0
+  },
+  "hermes": {
+    "base_url": "https://api.moonshot.cn/v1",
+    "model": "kimi-k2.5",
+    "provider": "moonshot-cn"
+  },
+  "llm": {
+    "api_key": "test-only-placeholder",
+    "base_url": "https://api.moonshot.cn/v1",
+    "model_classify": "kimi-k2.5",
+    "model_reduce": "kimi-k2.5",
+    "model_timeline": "kimi-k2.5",
+    "provider": "moonshot-cn"
+  },
+  "session": {
+    "flush_minutes": 5,
+    "gap_minutes": 15,
+    "max_session_hours": 4
+  }
+}
